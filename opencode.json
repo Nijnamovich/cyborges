@@ -1,5 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    { "package": "./plugins/daver-session-publisher", "options": { "machine": "" } }
+  ],
   "model": "opencode-go/deepseek-v4.1-flash",
   "default_agent": "delivery",
   "compaction": {
