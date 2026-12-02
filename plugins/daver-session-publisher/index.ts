@@ -1,15 +1,14 @@
 import { Plugin } from "@opencode/plugin"
 import { readFileSync, statSync } from "node:fs"
-import { homedir, hostname } from "node:os"
-import { isAbsolute, join, resolve } from "node:path"
+import { homedir } from "node:os"
+import { dirname, isAbsolute, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { projectLabel } from "./project-label.ts"
+import { TextCapture, confirmedInScope, textEnabled } from "./text-capture.ts"
+import type { TextPostPayload } from "./text-capture.ts"
 
 /**
- * Publishes the status of every opencode session this runtime sees to the
- * local BFF.
- *
- * This is the machine-wide installation: it has no project filter, so every
- * session is published regardless of which project directory it belongs to.
- * A stable machine identifier is carried as a `[machine] ` title prefix.
+ * Publishes this project's opencode session status to the local BFF.
  *
  * The plugin is deliberately fire-and-forget: hooks run on the request path,
  * so no POST is ever awaited and no failure is allowed to escape. When the
@@ -19,36 +18,12 @@ import { isAbsolute, join, resolve } from "node:path"
 const DEFAULT_BFF_URL = "http://127.0.0.1:8080"
 const CONFIG_DIRECTORY = "daver-session-publisher"
 const POST_TIMEOUT_MS = 1500
+const TEXT_POST_TIMEOUT_MS = 1500
 const HYDRATE_TIMEOUT_MS = 1500
 const THROTTLE_MS = 500
+const PRUNE_INTERVAL_MS = 60_000
 const TOOL_NAME_CACHE_MAX = 512
-const SESSION_STATE_MAX = 512
-const THROTTLE_STATE_MAX = 512
-const MACHINE_MAX = 40
 const INTERRUPT_REASONS = new Set(["user", "shutdown", "superseded", "inactivity"])
-
-/**
- * Event types this plugin handles. Passed to `ctx.event.subscribe` as an
- * explicit filter so the runtime never streams unhandled event traffic.
- */
-const SUBSCRIBED_EVENT_TYPES = [
-  "session.created",
-  "session.status",
-  "session.idle",
-  "session.execution.started",
-  "session.execution.succeeded",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.tool.input.started",
-  "session.tool.called",
-  "session.tool.success",
-  "session.tool.failed",
-  "permission.asked",
-  "permission.replied",
-  "session.renamed",
-  "session.agent.selected",
-  "session.deleted",
-]
 
 type Status = "idle" | "busy" | "retry" | "waiting" | "done" | "failed"
 
@@ -58,8 +33,9 @@ interface SessionMeta {
   agent?: string
   parentID?: string | null
   title?: string
-  /** Epoch ms of the last event that touched this entry; drives LRU eviction. */
-  lastSeen: number
+  directory?: string
+  /** Short directory-derived source label archived with a saved run (ADR-0022). */
+  project?: string
   /** Last status seen on this connection; absent before the first status event. */
   status?: Status
   /** A session.get hydration has been started or completed. */
@@ -71,7 +47,7 @@ interface SessionMeta {
 interface Config {
   bffUrl: string
   token: string
-  machine: string
+  projectDir: string
 }
 
 interface PublishLine {
@@ -99,6 +75,10 @@ function asRecord(value: unknown): RawRecord | undefined {
   return value as RawRecord
 }
 
+function hasOwn(record: RawRecord | undefined, key: string): boolean {
+  return record !== undefined && Object.prototype.hasOwnProperty.call(record, key)
+}
+
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined
 }
@@ -124,6 +104,20 @@ function defaultTokenFile(): string {
   return join(configHome(), CONFIG_DIRECTORY, "token")
 }
 
+function normalizeDirectory(value: unknown): string | undefined {
+  const raw = asString(value)?.trim()
+  if (!raw) return undefined
+  const absolute = resolve(expandHome(raw))
+  return absolute.length > 1 ? absolute.replace(/\/+$/, "") : absolute
+}
+
+function sameProject(directory: string | undefined, projectDir: string): boolean {
+  if (!directory) return false
+  if (directory === projectDir) return true
+  const prefix = projectDir.endsWith("/") ? projectDir : `${projectDir}/`
+  return directory.startsWith(prefix)
+}
+
 function normalizeBffUrl(value: string): string | undefined {
   const raw = value.trim()
   try {
@@ -134,6 +128,27 @@ function normalizeBffUrl(value: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+function pluginProjectRoot(): string | undefined {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url))
+    return normalizeDirectory(resolve(here, "../../.."))
+  } catch {
+    return undefined
+  }
+}
+
+function contextProjectRoot(ctx: unknown): string | undefined {
+  const context = asRecord(ctx)
+  if (!context) return undefined
+  const project = asRecord(context.project)
+  return (
+    normalizeDirectory(context.directory) ??
+    normalizeDirectory(context.worktree) ??
+    normalizeDirectory(project?.directory) ??
+    normalizeDirectory(project?.root)
+  )
 }
 
 function readToken(path: string): string | undefined {
@@ -169,37 +184,11 @@ function loadFileConfig(explicit: boolean): FileConfigResult {
   }
 }
 
-function sanitizeMachine(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const collapsed = value.replace(/\s+/g, " ").replace(/[[\]]/g, "").trim()
-  if (!collapsed) return undefined
-  const capped = Array.from(collapsed).slice(0, MACHINE_MAX).join("").trim()
-  return capped.length > 0 ? capped : undefined
-}
-
-/**
- * Resolves the machine identifier once, at setup. Each candidate is trimmed
- * and sanitised; the first one that survives wins.
- */
-function resolveMachine(ctx: unknown): string {
-  const options = asRecord(asRecord(ctx)?.options)
-  const candidates: unknown[] = [options?.machine, envValue("DAVER_SESSIONS_MACHINE")]
-  try {
-    candidates.push(hostname())
-  } catch {
-    // A hostname lookup failure simply falls through to "unnamed".
-  }
-  for (const candidate of candidates) {
-    const machine = sanitizeMachine(candidate)
-    if (machine) return machine
-  }
-  return "unnamed"
-}
-
-function resolveConfig(machine: string): Config | undefined {
+function resolveConfig(ctx: unknown): Config | undefined {
   const envUrl = envValue("DAVER_SESSIONS_BFF_URL")
   const envToken = envValue("DAVER_SESSIONS_TOKEN_FILE")
-  const hasEnvironmentConfig = Boolean(envUrl || envToken)
+  const envProject = envValue("DAVER_SESSIONS_PROJECT_DIR")
+  const hasEnvironmentConfig = Boolean(envUrl || envToken || envProject)
 
   let fileConfig: RawRecord | undefined
   if (!hasEnvironmentConfig) {
@@ -211,14 +200,24 @@ function resolveConfig(machine: string): Config | undefined {
 
   const rawUrl = envUrl ?? asString(fileConfig?.bff_url) ?? DEFAULT_BFF_URL
   const rawTokenFile = envToken ?? asString(fileConfig?.token_file) ?? defaultTokenFile()
+  const rawProject =
+    envProject ??
+    asString(fileConfig?.project_dir) ??
+    contextProjectRoot(ctx) ??
+    pluginProjectRoot()
+
+  if (!rawProject) return undefined
 
   const bffUrl = normalizeBffUrl(rawUrl)
   if (!bffUrl) return undefined
 
+  const projectDir = normalizeDirectory(rawProject)
+  if (!projectDir) return undefined
+
   const token = readToken(expandPath(rawTokenFile))
   if (!token) return undefined
 
-  return { bffUrl, token, machine }
+  return { bffUrl, token, projectDir }
 }
 
 function expandPath(value: string): string {
@@ -231,7 +230,37 @@ function eventData(event: RawRecord): RawRecord | undefined {
 
 function eventSessionID(data: RawRecord | undefined): string | undefined {
   if (!data) return undefined
-  return asString(data.sessionID)
+  return (
+    asString(data.sessionID) ??
+    asString(asRecord(data.session)?.id) ??
+    asString(asRecord(data.info)?.id)
+  )
+}
+
+function eventDirectories(event: RawRecord): string[] {
+  const directories: string[] = []
+  const seen = new Set<string>()
+  const add = (value: unknown): void => {
+    const normalized = normalizeDirectory(value)
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized)
+      directories.push(normalized)
+    }
+  }
+
+  const location = asRecord(event.location)
+  if (!location) return directories
+
+  add(location.directory)
+  add(location.canonical)
+  const project = asRecord(location.project)
+  if (project) {
+    add(project.canonical)
+    add(project.directory)
+    add(project.root)
+  }
+
+  return directories
 }
 
 function sanitizeToolName(value: unknown): string {
@@ -246,12 +275,6 @@ function clampText(value: string | undefined, max: number): string {
   return Array.from(normalized).slice(0, max).join("")
 }
 
-/** `[machine] title`, or `[machine]` when there is no title. */
-function prefixedTitle(machine: string, title: string | undefined): string {
-  const normalized = (title ?? "").replace(/\s+/g, " ").trim()
-  return normalized ? `[${machine}] ${normalized}` : `[${machine}]`
-}
-
 function isLiveStatus(value: string | undefined): value is "idle" | "busy" | "retry" {
   return value === "idle" || value === "busy" || value === "retry"
 }
@@ -261,20 +284,20 @@ class SessionPublisher {
   private readonly throttles = new Map<string, ThrottleState>()
   /** Bounded call-id → sanitized tool-name correlation, never persisted. */
   private readonly toolNames = new Map<string, string>()
-  /** In-flight hydration requests, aborted on dispose. */
-  private readonly hydrateControllers = new Set<AbortController>()
-  private readonly clientSessionApi: RawRecord | undefined
-  private readonly directSessionApi: RawRecord | undefined
+  /** Assistant-text path: separate from the status throttler by design. */
+  private readonly textCapture: TextCapture
 
   constructor(
     private readonly config: Config,
-    ctx: unknown,
+    private readonly client: unknown,
   ) {
-    const root = asRecord(ctx)
-    const client = asRecord(root?.client)
-    this.clientSessionApi =
-      asRecord(client?.session) ?? asRecord(asRecord(client?.client)?.session)
-    this.directSessionApi = asRecord(root?.session)
+    this.textCapture = new TextCapture({
+      post: (payload) => {
+        this.postText(payload)
+      },
+      projectDir: config.projectDir,
+      enabled: textEnabled(),
+    })
   }
 
   handle(raw: unknown): void {
@@ -291,43 +314,62 @@ class SessionPublisher {
     if (!sessionID) return
 
     if (type === "session.created") {
-      this.setSession(sessionID, {
-        agent: asString(data.agent),
-        parentID: asString(data.parentID) ?? null,
-        title: asString(data.title),
+      const directories = eventDirectories(event)
+      const scopedDirectory = directories.find((directory) =>
+        sameProject(directory, this.config.projectDir),
+      )
+      // An event that names another project can never become publishable.
+      if (directories.length > 0 && !scopedDirectory) return
+
+      const info = asRecord(data.info) ?? asRecord(data.session)
+      this.sessions.set(sessionID, {
+        agent: asString(info?.agent) ?? asString(data.agent),
+        parentID: asString(info?.parentID) ?? asString(data.parentID) ?? null,
+        title: asString(info?.title) ?? asString(data.title),
+        directory: scopedDirectory,
+        project: projectLabel(scopedDirectory),
         status: "idle",
-        lastSeen: Date.now(),
       })
-      this.emit({ sessionID, status: "idle", line: "session created", urgent: true })
+      this.emit(
+        event,
+        { sessionID, status: "idle", line: "session created", urgent: true },
+        directories,
+      )
       return
     }
 
     const meta = this.sessions.get(sessionID)
 
     if (type === "session.deleted") {
-      this.emit({
-        sessionID,
-        status: meta?.status ?? "idle",
-        line: "session deleted",
-        removed: true,
-      })
+      const directories = eventDirectories(event)
+      if (!this.inScope(meta, directories)) return
+      this.emit(
+        event,
+        {
+          sessionID,
+          status: meta?.status ?? "idle",
+          line: "session deleted",
+          removed: true,
+        },
+        directories,
+      )
       this.clearSession(sessionID)
       this.sessions.delete(sessionID)
+      // The tool cache is global and small; a deleted session drains it.
+      this.toolNames.clear()
       return
     }
 
     switch (type) {
+      case "session.updated":
       case "session.renamed":
-        this.applyTitle(sessionID, data)
-        return
-      case "session.agent.selected":
-        this.applyAgent(sessionID, data)
+        this.applyUpdate(event, sessionID, data)
         return
       case "session.status": {
         const statusRecord = asRecord(data.status)
         const status = asString(data.status) ?? asString(statusRecord?.type)
         if (!isLiveStatus(status)) return
-        this.emit({
+        this.emit(event, {
           sessionID,
           status,
           line: `status: ${status}`,
@@ -336,21 +378,21 @@ class SessionPublisher {
         return
       }
       case "session.idle":
-        this.emit({ sessionID, status: "idle", line: "idle", urgent: true })
+        this.emit(event, { sessionID, status: "idle", line: "idle", urgent: true })
         return
       case "session.execution.started":
-        this.emit({ sessionID, status: "busy", line: "execution: started" })
+        this.emit(event, { sessionID, status: "busy", line: "execution: started" })
         return
       case "session.execution.succeeded":
-        this.emit({ sessionID, status: "idle", line: "execution: done", urgent: true })
+        this.emit(event, { sessionID, status: "idle", line: "execution: done", urgent: true })
         return
       case "session.execution.failed":
-        this.emit({ sessionID, status: "failed", line: "execution: failed", urgent: true })
+        this.emit(event, { sessionID, status: "failed", line: "execution: failed", urgent: true })
         return
       case "session.execution.interrupted": {
         const reason = asString(data.reason)
         const safeReason = reason && INTERRUPT_REASONS.has(reason) ? reason : "unknown"
-        this.emit({
+        this.emit(event, {
           sessionID,
           status: "idle",
           line: `execution: interrupted (${safeReason})`,
@@ -361,12 +403,14 @@ class SessionPublisher {
       case "session.tool.input.started": {
         const callID = asString(data.id)
         if (!callID) return
+        const directories = eventDirectories(event)
+        if (!this.inScope(this.sessions.get(sessionID), directories)) return
         this.rememberToolName(callID, sanitizeToolName(data.name))
         return
       }
       case "session.tool.called": {
         const name = this.lookupToolName(data.id)
-        this.emit({ sessionID, status: meta?.status ?? "busy", line: `tool: ${name}` })
+        this.emit(event, { sessionID, status: meta?.status ?? "busy", line: `tool: ${name}` })
         return
       }
       case "session.tool.success": {
@@ -375,7 +419,7 @@ class SessionPublisher {
       }
       case "session.tool.failed": {
         const name = this.lookupToolName(data.id)
-        this.emit({
+        this.emit(event, {
           sessionID,
           status: meta?.status ?? "busy",
           line: `tool: ${name} failed`,
@@ -384,7 +428,7 @@ class SessionPublisher {
         return
       }
       case "permission.asked":
-        this.emit({
+        this.emit(event, {
           sessionID,
           status: "waiting",
           line: "permission: asked",
@@ -392,8 +436,29 @@ class SessionPublisher {
         })
         return
       case "permission.replied":
-        this.emit({ sessionID, status: "busy", line: "permission: replied" })
+        this.emit(event, { sessionID, status: "busy", line: "permission: replied" })
         return
+      case "session.text.ended": {
+        if (!this.textCapture.enabled) return
+        const directories = eventDirectories(event)
+        let textMeta = this.sessions.get(sessionID)
+        if (!confirmedInScope(textMeta, directories, this.config.projectDir)) return
+        if (!textMeta) {
+          textMeta = {}
+          this.sessions.set(sessionID, textMeta)
+        }
+        if (textMeta.directory === undefined) {
+          const scopedDirectory = directories.find((directory) =>
+            sameProject(directory, this.config.projectDir),
+          )
+          if (scopedDirectory !== undefined) textMeta.directory = scopedDirectory
+        }
+        // Hydrate before capture so parentID can fill. Text itself never flows
+        // through emit/flushNow: it has its own immediate post path.
+        this.hydrate(event, sessionID, textMeta)
+        this.textCapture.handle(event, textMeta, directories)
+        return
+      }
       default:
         return
     }
@@ -418,15 +483,17 @@ class SessionPublisher {
     if (callID) this.toolNames.delete(callID)
   }
 
-  dispose(): void {
-    for (const controller of this.hydrateControllers) {
-      try {
-        controller.abort()
-      } catch {
-        // Aborting an already-settled controller is harmless.
+  /** Safety net for any entry that somehow retained a foreign directory. */
+  prune(): void {
+    for (const [sessionID, meta] of this.sessions) {
+      if (meta.directory !== undefined && !sameProject(meta.directory, this.config.projectDir)) {
+        this.clearSession(sessionID)
+        this.sessions.delete(sessionID)
       }
     }
-    this.hydrateControllers.clear()
+  }
+
+  dispose(): void {
     for (const state of this.throttles.values()) {
       if (state.timer !== undefined) clearTimeout(state.timer)
     }
@@ -435,85 +502,61 @@ class SessionPublisher {
     this.toolNames.clear()
   }
 
-  /** Inserts a session entry and enforces the LRU cap. */
-  private setSession(sessionID: string, meta: SessionMeta): void {
-    this.sessions.set(sessionID, meta)
-    while (this.sessions.size > SESSION_STATE_MAX) {
-      let oldestID: string | undefined
-      let oldestSeen = Infinity
-      for (const [id, candidate] of this.sessions) {
-        if (id === sessionID) continue
-        if (candidate.lastSeen < oldestSeen) {
-          oldestSeen = candidate.lastSeen
-          oldestID = id
-        }
-      }
-      if (oldestID === undefined) break
-      this.sessions.delete(oldestID)
-      // A session that falls out of the state map must not keep a throttle.
-      this.clearSession(oldestID)
-    }
-  }
-
-  private ensureSession(sessionID: string): SessionMeta {
+  private applyUpdate(event: RawRecord, sessionID: string, data: RawRecord): void {
+    const directories = eventDirectories(event)
     let meta = this.sessions.get(sessionID)
+    if (!this.inScope(meta, directories)) return
+
+    const scopedDirectory = directories.find((directory) =>
+      sameProject(directory, this.config.projectDir),
+    )
     if (!meta) {
-      meta = { status: "idle", lastSeen: Date.now() }
-      this.setSession(sessionID, meta)
+      meta = { directory: scopedDirectory, status: "idle" }
+      this.sessions.set(sessionID, meta)
     }
-    return meta
-  }
+    if (!meta.directory) meta.directory = scopedDirectory
+    if (!meta.project) meta.project = projectLabel(scopedDirectory)
 
-  /** `session.renamed` carries only the new title. */
-  private applyTitle(sessionID: string, data: RawRecord): void {
-    const meta = this.ensureSession(sessionID)
-    const title = asString(data.title)
-    if (title !== undefined) meta.title = title
-    this.emit({ sessionID, status: meta.status ?? "idle", line: "" })
-  }
-
-  /** `session.agent.selected` is how the agent changes after creation. */
-  private applyAgent(sessionID: string, data: RawRecord): void {
-    const meta = this.ensureSession(sessionID)
-    const agent = asString(data.agent)
+    const info = asRecord(data.info) ?? asRecord(data.session) ?? data
+    const agent = asString(info.agent)
     if (agent !== undefined) meta.agent = agent
-    this.emit({ sessionID, status: meta.status ?? "idle", line: "" })
+    const title = asString(info.title)
+    if (title !== undefined) meta.title = title
+    if (info.parentID !== undefined) meta.parentID = asString(info.parentID) ?? null
+
+    this.emit(
+      event,
+      { sessionID, status: meta.status ?? "idle", line: "" },
+      directories,
+    )
   }
 
-  /** Returns the session.get implementation, preferring the direct V2 form. */
-  private hydrationTarget(): { api: RawRecord; get: unknown } | undefined {
-    if (this.directSessionApi && typeof this.directSessionApi.get === "function") {
-      return { api: this.directSessionApi, get: this.directSessionApi.get }
+  private inScope(meta: SessionMeta | undefined, directories: string[]): boolean {
+    if (directories.length > 0) {
+      return directories.some((directory) => sameProject(directory, this.config.projectDir))
     }
-    if (this.clientSessionApi && typeof this.clientSessionApi.get === "function") {
-      return { api: this.clientSessionApi, get: this.clientSessionApi.get }
-    }
-    return undefined
+    if (!meta) return true
+    return meta.directory === undefined || sameProject(meta.directory, this.config.projectDir)
   }
 
-  private hydrate(sessionID: string, meta: SessionMeta): void {
+  private hydrate(event: RawRecord, sessionID: string, meta: SessionMeta): void {
     if (meta.hydrated || meta.hydrating) return
 
-    if (asString(meta.agent) !== undefined && asString(meta.title) !== undefined) {
+    const root = asRecord(this.client)
+    const sessionApi = asRecord(root?.session) ?? asRecord(asRecord(root?.client)?.session)
+    const get = sessionApi?.get
+    if (typeof get !== "function") {
       meta.hydrated = true
       return
     }
 
-    const target = this.hydrationTarget()
-    if (!target) {
-      meta.hydrated = true
-      return
-    }
-
-    const { api, get } = target
     meta.hydrating = true
 
     void (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined
       let changed = false
-      const controller = new AbortController()
-      this.hydrateControllers.add(controller)
       try {
+        const controller = new AbortController()
         const timedOut = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             controller.abort()
@@ -524,11 +567,7 @@ class SessionPublisher {
         })
 
         const result: unknown = await Promise.race([
-          (get as (this: unknown, input: unknown, options?: unknown) => unknown).call(
-            api,
-            { sessionID },
-            { signal: controller.signal },
-          ),
+          get.call(sessionApi, { sessionID }, { signal: controller.signal }),
           timedOut,
         ])
         const resultRoot = asRecord(result)
@@ -543,36 +582,56 @@ class SessionPublisher {
           meta.title = title
           changed = true
         }
+        // parentID is absent from text events, so one bounded session.get still
+        // runs even when agent + title are already known.
+        const parentID = hasOwn(info, "parentID")
+          ? asString(info?.parentID) ?? null
+          : hasOwn(resultRoot, "parentID")
+            ? asString(resultRoot?.parentID) ?? null
+            : undefined
+        if (parentID !== undefined && meta.parentID !== parentID) {
+          meta.parentID = parentID
+          changed = true
+        }
 
         if (changed && this.sessions.get(sessionID) === meta) {
           // Mark hydrated before emitting so the metadata frame cannot re-enter
-          // hydration.
+          // hydration, and let the explicit project directory bypass re-deriving
+          // scope from the synthetic frame.
           meta.hydrating = false
           meta.hydrated = true
-          this.emit({ sessionID, status: meta.status ?? "idle", line: "" })
+          this.emit(
+            event,
+            { sessionID, status: meta.status ?? "idle", line: "" },
+            [this.config.projectDir],
+          )
         }
       } catch {
         // Hydration is best-effort and must never escape the event loop.
       } finally {
         if (timer !== undefined) clearTimeout(timer)
-        this.hydrateControllers.delete(controller)
         meta.hydrating = false
         meta.hydrated = true
       }
     })().catch(() => {})
   }
 
-  private emit(line: PublishLine): void {
+  private emit(event: RawRecord, line: PublishLine, directories?: string[]): void {
+    const eventDirectoryList = directories ?? eventDirectories(event)
     let meta = this.sessions.get(line.sessionID)
+    if (!this.inScope(meta, eventDirectoryList)) return
+
+    const scopedDirectory = eventDirectoryList.find((directory) =>
+      sameProject(directory, this.config.projectDir),
+    )
     if (!meta && !line.removed) {
-      meta = { status: line.status, lastSeen: Date.now() }
-      this.setSession(line.sessionID, meta)
+      meta = { directory: scopedDirectory, status: line.status }
+      this.sessions.set(line.sessionID, meta)
     }
-    if (meta && !line.removed) {
-      meta.status = line.status
-      meta.lastSeen = Date.now()
-      this.hydrate(line.sessionID, meta)
-    }
+    if (meta && !meta.directory) meta.directory = scopedDirectory
+    if (meta && !meta.project) meta.project = projectLabel(scopedDirectory)
+    if (meta && !line.removed) meta.status = line.status
+    if (meta && !line.removed) this.hydrate(event, line.sessionID, meta)
 
     if (line.removed || this.bypassesThrottle(line)) {
       this.flushNow(line)
@@ -597,14 +656,10 @@ class SessionPublisher {
     state.pending = line
     if (state.timer === undefined) {
       state.timer = setTimeout(() => {
-        try {
-          state.timer = undefined
-          const pending = state.pending
-          state.pending = undefined
-          if (pending) this.flushNow(pending)
-        } catch {
-          // The trailing timer is the only flush path outside the event loop.
-        }
+        state.timer = undefined
+        const pending = state.pending
+        state.pending = undefined
+        if (pending) this.flushNow(pending)
       }, Math.max(0, THROTTLE_MS - elapsed))
     }
   }
@@ -619,28 +674,10 @@ class SessionPublisher {
   private throttleFor(sessionID: string): ThrottleState {
     let state = this.throttles.get(sessionID)
     if (!state) {
-      this.evictOldestThrottle()
       state = { lastPostAt: 0 }
       this.throttles.set(sessionID, state)
     }
     return state
-  }
-
-  /** Makes room before a new throttle is inserted: drop the oldest lastPostAt. */
-  private evictOldestThrottle(): void {
-    if (this.throttles.size < THROTTLE_STATE_MAX) return
-    let oldestID: string | undefined
-    let oldestPost = Infinity
-    for (const [id, state] of this.throttles) {
-      if (state.lastPostAt < oldestPost) {
-        oldestPost = state.lastPostAt
-        oldestID = id
-      }
-    }
-    if (oldestID === undefined) return
-    const oldest = this.throttles.get(oldestID)
-    if (oldest?.timer !== undefined) clearTimeout(oldest.timer)
-    this.throttles.delete(oldestID)
   }
 
   private clearSession(sessionID: string): void {
@@ -664,10 +701,6 @@ class SessionPublisher {
   private post(line: PublishLine): void {
     const meta = this.sessions.get(line.sessionID)
 
-    // The machine prefix is applied here, at POST time, so a metadata refresh
-    // can never drop it.
-    const title = clampText(prefixedTitle(this.config.machine, meta?.title), 120)
-
     const payload = line.removed
       ? {
           schema_version: 1,
@@ -680,7 +713,8 @@ class SessionPublisher {
           session_id: clampText(line.sessionID, 128),
           parent_id: meta?.parentID ? clampText(meta.parentID, 128) : null,
           agent: clampText(meta?.agent, 64),
-          title,
+          title: clampText(meta?.title, 120),
+          project: meta?.project ? clampText(meta.project, 64) : "unknown",
           status: line.status,
           line: clampText(line.line, 200),
           occurred_at: new Date().toISOString(),
@@ -702,14 +736,34 @@ class SessionPublisher {
       // A synchronous fetch failure is equally non-fatal.
     }
   }
+
+  /**
+   * The text path bypasses `emit`/`flushNow` entirely: no coalescing, no
+   * throttle state, one POST per completed text part, fire-and-forget.
+   */
+  private postText(payload: TextPostPayload): void {
+    try {
+      void fetch(`${this.config.bffUrl}/api/sessions/text`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.config.token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(TEXT_POST_TIMEOUT_MS),
+      }).catch(() => {})
+    } catch {
+      // A synchronous fetch failure is equally non-fatal.
+    }
+  }
 }
 
 export default Plugin.define({
-  id: "daver-session-publisher-global",
+  id: "daver-session-publisher",
   setup(ctx) {
     let config: Config | undefined
     try {
-      config = resolveConfig(resolveMachine(ctx))
+      config = resolveConfig(ctx)
     } catch {
       config = undefined
     }
@@ -721,13 +775,19 @@ export default Plugin.define({
 
     const controller = new AbortController()
     const publisher = new SessionPublisher(config, ctx)
+    const pruneTimer = setInterval(() => {
+      try {
+        publisher.prune()
+      } catch {
+        // A prune failure must never escape the timer.
+      }
+    }, PRUNE_INTERVAL_MS)
+    const pruneUnref = asRecord(pruneTimer)?.unref
+    if (typeof pruneUnref === "function") pruneUnref.call(pruneTimer)
 
     void (async () => {
       try {
-        const stream = subscribe.call(eventApi, {
-          signal: controller.signal,
-          types: SUBSCRIBED_EVENT_TYPES,
-        }) as AsyncIterable<unknown>
+        const stream = subscribe.call(eventApi, { signal: controller.signal }) as AsyncIterable<unknown>
         for await (const event of stream) {
           try {
             publisher.handle(event)
@@ -742,6 +802,7 @@ export default Plugin.define({
 
     return () => {
       controller.abort()
+      clearInterval(pruneTimer)
       publisher.dispose()
     }
   },
