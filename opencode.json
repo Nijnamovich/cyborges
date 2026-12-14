@@ -55,11 +55,7 @@
     { "action": "edit", "resource": "*.pem", "effect": "deny" },
     { "action": "edit", "resource": "**/*.pem", "effect": "deny" },
     { "action": "shell", "resource": "*", "effect": "allow" },
-    { "action": "shell", "resource": "sudo *", "effect": "deny" },
-    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
-    { "action": "shell", "resource": "curl *", "effect": "ask" },
-    { "action": "shell", "resource": "wget *", "effect": "ask" },
-    { "action": "shell", "resource": "docker *", "effect": "allow" }
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" }
   ],
   "references": {
     "documentation-onrails": {
