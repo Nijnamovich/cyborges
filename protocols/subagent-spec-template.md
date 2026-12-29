@@ -138,7 +138,7 @@ Rationale: the operator owns the model roster in one place, so the cost contract
 ## Naming convention
 
 - Parent keeps the plain role name (e.g. `coder.md`).
-- No specialization files exist today: the coder is centralized into a single language-parameterized `coder.md` (Variant A) that branches by a `language=angular|go|css` task payload, and the tester does the same by `framework=…`.
+- No specialization files exist today: the coder is centralized into a single language-parameterized `coder.md` (Variant A) that branches by a `language=angular|go|css|blood` task payload, and the tester does the same by `framework=…`.
 
 ## Rules
 

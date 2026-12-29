@@ -54,7 +54,7 @@ path. The read tool does not expand `~`.
 ├── agents/                      # FLAT global agents (the runtime scans agents/*.md)
 │   ├── delivery.md              # Interface with the human (primary)
 │   ├── orchestrator.md          # Coordinator (deeply delegable)
-│   ├── coder.md                 # Implementation (language=angular|go|css)
+│   ├── coder.md                 # Implementation (language=angular|go|css|blood)
 │   ├── tester.md                # Tests (framework=vitest|karma-jasmine|playwright|go)
 │   ├── reviewer.md              # Code review, front-end/UI review
 │   ├── architect.md             # Design
@@ -71,7 +71,8 @@ path. The read tool does not expand `~`.
 │   ├── default/standards.md      # Language-agnostic design baseline
 │   ├── angular/standards.md      # Angular-specific guidance and references
 │   ├── css/standards.md          # CSS guidance adapted from good-css
-│   └── go/standards.md           # Maintainer placeholder; no Go guidance yet
+│   ├── go/standards.md           # Maintainer placeholder; no Go guidance yet
+│   └── blood/standards.md        # Blood guidance (pre-alpha language)
 └── scripts/                     # Validators
 ```
 
@@ -94,7 +95,7 @@ dispatch rules — is the authoritative table in `agents/orchestrator.md` →
 |---|---|
 | `delivery` | Interface with the human. Does NOT delegate technical work to itself. |
 | `orchestrator` | Executes Phase 2 (Reduce), coordinates multi-step work, fans out subagents. |
-| `coder` | Implementation (`language=angular|go|css`). Returns `CoderOutput`. |
+| `coder` | Implementation (`language=angular|go|css|blood`). Returns `CoderOutput`. |
 | `tester` | Tests (`framework=vitest|karma-jasmine|playwright|go`). Returns `TesterOutput`. |
 | `reviewer` | Code review, security, performance, front-end/UI review. Returns `ReviewerOutput`. |
 | `architect` | Design, boundaries, patterns. Returns `ArchitectOutput`. |
@@ -193,6 +194,9 @@ Standards live in `code-lang/` and are loaded on demand by
   adapted from [good-css](https://good-css.com/) and its linked references.
 - [`go/standards.md`](./code-lang/go/standards.md) — maintainer placeholder;
   contains no Go guidance.
+- [`blood/standards.md`](./code-lang/blood/standards.md) — Blood language
+  guidance grounded in the official Blood project docs (pre-alpha; verify
+  details against the pinned toolchain).
 
 ## Agent permissions
 
