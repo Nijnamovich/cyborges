@@ -26,6 +26,7 @@ permission:
     "*.sass": allow
     "*.less": allow
     "*.html": allow
+    "*.blood": allow
     "agents/*": deny
     "protocols/*": deny
     "code-lang/*": deny
