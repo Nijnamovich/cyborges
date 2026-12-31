@@ -35,6 +35,8 @@ UI capture (optional, conditional): only when the caller also passes a `capture`
 
 ## 2 — Execution / Standards  <!-- Section 2: Execution -->
 
+For an [independent check](../protocols/orchestrate.md#independent-checks), verify that the selected tests actually exercise the requested input and final effect. If the scenario is absent or skipped, report the gap in `failures[]` when a framework was supplied, even if the rest of the suite passed. Preserve actual counts and the no-framework rules below.
+
 Minimal slot — testing standards and flaky-test playbooks are delegated to `docs/project.md` (Common Commands) and the relevant `docs/context/*.md` docs (see `docs/context/README.md` index). Run the canonical command for the selected framework from the affected package directory — never from the repo root. When `framework` and `linter` are both informed, merge lint diagnostics into `failures[]` and report `coverage` only for test coverage (lint-only → `coverage` omitted, not 0).
 
 ## 3 — Finalization / Return  <!-- Section 3: Finalization -->

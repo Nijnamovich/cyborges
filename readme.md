@@ -127,7 +127,9 @@ The protocols live in `protocols/`:
   the hand-off into the pipeline.
 - [`orchestrate.md`](./protocols/orchestrate.md) — pre-action thinking process for
   the `orchestrator` seat: Protocol Discovery → Context Refresh → Proposal →
-  Implementation → Verification → Documentation.
+  Implementation → Verification → Documentation. [Independent checks](./protocols/orchestrate.md#independent-checks)
+  pair high-impact changes with review and user scenarios, track which results
+  survive a correction, and document the optional `--check-tests` helper.
 - [`subagent-spec-template.md`](./protocols/subagent-spec-template.md) — canonical
   shape for subagent definitions.
 - [`subagent-return-check.md`](./protocols/subagent-return-check.md) — shared manual
