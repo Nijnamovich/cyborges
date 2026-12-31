@@ -163,6 +163,9 @@ returned JSON live in this protocol.
   instructions (if restart)` block: consumer of this protocol's output.
 - `agents/delivery.md` — Session Preflight / Interrupted Session
   Recovery note.
+- [`compaction.md`](./compaction.md) — compaction checkpoint convention aligned
+  with the `## Resume instructions (if restart)` block: when an agent writes a
+  checkpoint, what it preserves, and how a resumed session continues from it.
 - <https://opencode.ai/docs/server/#sessions> (English) /
   <https://opencode.ai/docs/es/server/#sesiones> (Spanish).
 

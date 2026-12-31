@@ -137,6 +137,10 @@ The protocols live in `protocols/`:
 - [`session-recovery.md`](./protocols/session-recovery.md) — recovery flow for
   interrupted or STUCK sessions in the delivery → orchestrator → subagent
   hierarchy.
+- [`compaction.md`](./protocols/compaction.md) — compaction checkpoint
+  convention and re-call hard gate: a re-called subagent session that already
+  responded is compacted before it processes the new prompt; the agent-authored
+  marker, the four resume fields it maps to, and the resume flow.
 - [`broad-investigation-template.md`](./protocols/broad-investigation-template.md) —
   5-section scaffold for prompts that map, inventory, or audit the repo.
 - [`agent-memory.md`](./protocols/agent-memory.md) — optional, default-off memory

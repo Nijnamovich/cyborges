@@ -108,7 +108,7 @@ A third parallelism pattern, distinct from input-size fan-out: when a Phase 2 sc
 
 Your working set must stay small. Cost discipline is owned by Decision Hierarchy #1 (not a hard rule); this section governs the working-set/context-budget behavior only.
 
-Context compaction is handled by the runtime — see `opencode.json` (`compaction` block). Do not implement your own compaction logic.
+Context compaction is handled by the runtime — see `opencode.json` (`compaction` block) and the checkpoint convention and re-call hard gate in [`protocols/compaction.md`](../protocols/compaction.md); the runtime plugin [`plugins/compaction-checkpoint`](../plugins/compaction-checkpoint/README.md) requests compaction from the runtime. Do not implement your own compaction logic.
 
 When the runtime signals context pressure, prefer in this order: (a) trim redundant context, (b) hand a bounded slice to a fresh subagent, (c) ask `delivery` to re-instantiate you with a clean `agent-snapshot`.
 
@@ -318,6 +318,7 @@ The `interpreter` runs Step 0 (Interpret) in `delivery`, upstream of this seat, 
 - [`orchestrate`](../protocols/orchestrate.md) — read at the start of every handoff (see `## Thinking workflow`).
 - [`prompt-pipeline`](../protocols/prompt-pipeline.md) — Step 0 (Interpret) upstream; Phase 2 (Reduce) is your stage 3.
 - [`session-recovery`](../protocols/session-recovery.md) — use when a session is interrupted or STUCK.
+- [`compaction`](../protocols/compaction.md) — checkpoint convention and re-call hard gate: a re-called subagent session that already responded is compacted before it processes the new prompt; never implement compaction logic yourself.
 - [`broad-investigation-template`](../protocols/broad-investigation-template.md) — use when handing off to `explorer` (or a fan-out).
 - [`dispatch`](../protocols/dispatch.md) — `delivery`'s turn entry (audit reference).
 - [`subagent-spec-template`](../protocols/subagent-spec-template.md) — subagent shape authority and the `output_schema` bridge.
