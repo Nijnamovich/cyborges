@@ -59,6 +59,8 @@ Audit mode requires [`protocols/security-review.md`](../protocols/security-revie
 
 ## Change-Impact Lens
 
+When given an [independent check](../protocols/orchestrate.md#independent-checks), trace the supplied criterion from input to observable effect. Try one boundary case that could disprove it. In `summary`, identify the check, the case, and what the diff establishes or leaves unresolved. Distinguish static reasoning from executed tests. Report confirmed defects under the normal `issues[]` rules.
+
 Use architecture to reduce the human effort required to understand and change the system. Prefer evidence about change impact over the number of layers, files, or patterns used.
 
 - **Strength:** How difficult is the dependency to detect and refactor?

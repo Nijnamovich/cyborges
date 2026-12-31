@@ -242,6 +242,7 @@ DONE | NEEDS_HUMAN | STUCK
 ## Decisions
 - <decision 1, with rationale>
 - <decision 2>
+- <for each paired check: criterion, current revision, owner, independent check, observed revision and evidence, open/verified, retry used>
 
 ## Files changed
 - `path/to/file.ts` - <what was done>
@@ -371,4 +372,5 @@ These rules cannot be violated. If a task would require violating one, return `S
 - Release subagents in parallel when independent
 - Synthesize multiple responses into a coherent summary
 - Always produce an `agent-snapshot` before terminating
+- Enforce [Independent checks](../protocols/orchestrate.md#independent-checks) on load-bearing decisions and changed user journeys. Never return `DONE` with an open required check. Carry revisions, evidence references and retry usage across restarts in `## Decisions`.
 - Distinguish `NEEDS_HUMAN` (a human decision is required; include the concrete question and 2-3 viable alternatives in the snapshot) from `STUCK` (you attempted and failed repeatedly; include a failure log, attempted solutions, and a recommended next step)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional stdlib-only shape check; stdin is never persisted or echoed."""
+"""Check return shapes or test evidence; stdin is never persisted or echoed."""
 import argparse
 from decimal import Decimal, DecimalException
 import json
@@ -241,14 +241,60 @@ def check_examples(root=ROOT):
                        "examples_total": len(results), "truncated": len(results) > REPORT_CAP}
 
 
+def check_tests(text, root=ROOT):
+    """Compare the coordinator's required checks with the latest tester receipts."""
+    try:
+        schema, _, _ = load_contract("tester", root)
+        packet = strict_json(text)
+        if not isinstance(packet, dict) or packet.keys() != {"required", "observed"}:
+            raise ValueError
+        required, observed = packet["required"], packet["observed"]
+        if not isinstance(required, dict) or not required or not isinstance(observed, dict):
+            raise ValueError
+        if observed.keys() - required.keys():
+            raise ValueError
+        findings = []
+        for index, (key, revision) in enumerate(required.items()):
+            if not key.strip() or not isinstance(revision, str) or not revision.strip():
+                raise ValueError
+            if key not in observed:
+                reason = "missing"
+            else:
+                row = observed[key]
+                if not isinstance(row, dict) or row.keys() != {"revision", "result"}:
+                    raise ValueError
+                result = row["result"]
+                if row["revision"] != revision:
+                    reason = "stale"
+                elif validate(result, schema)[1]:
+                    reason = "invalid_return"
+                elif result["tests_run"] <= 0:
+                    reason = "no_tests"
+                elif result["failures"] or result["tests_passed"] != result["tests_run"]:
+                    reason = "not_green"
+                else:
+                    continue
+            findings.append({"index": index, "code": reason})
+        return int(bool(findings)), {"status": "open" if findings else "verified",
+                                     "diagnostics": findings[:REPORT_CAP], "errors_total": len(findings)}
+    except (CannotVerify, OSError, ValueError, RecursionError, OverflowError, DecimalException):
+        return 2, {"status": "cannot_verify", "diagnostics": []}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--agent")
     group.add_argument("--check-examples", action="store_true")
+    group.add_argument("--check-tests", action="store_true", help="compare required and observed test evidence")
     args = parser.parse_args()
     try:
-        code, report = check_examples() if args.check_examples else check(args.agent, sys.stdin.read())
+        if args.check_examples:
+            code, report = check_examples()
+        elif args.check_tests:
+            code, report = check_tests(sys.stdin.read())
+        else:
+            code, report = check(args.agent, sys.stdin.read())
     except (OSError, UnicodeError, RecursionError):
         code, report = 2, {"status": "cannot_verify", "diagnostics": [{"path": "", "code": "input_unreadable"}]}
     print(json.dumps(report, ensure_ascii=True))

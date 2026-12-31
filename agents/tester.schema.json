@@ -17,7 +17,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Failure signatures for tests that did not pass."
+      "description": "Test or lint failures, requested scenarios missing or skipped by the selected framework, or the not-run sentinel."
     },
     "coverage": {
       "type": "number",
