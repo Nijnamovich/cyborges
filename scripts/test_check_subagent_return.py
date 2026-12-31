@@ -46,6 +46,42 @@ def replace(value, path, replacement):
     return result
 
 
+class TestEvidence(unittest.TestCase):
+    def setUp(self):
+        self.result = dict(tests_run=2, tests_passed=2, failures=[], confidence=0.9)
+        self.packet = {"required": {"total": "r2", "checkout": "r1"}, "observed": {
+            key: dict(revision=rev, result=self.result.copy())
+            for key, rev in [("total", "r2"), ("checkout", "r1")]}}
+
+    def test_only_affected_checks_reopen(self):
+        self.assertEqual(checker.check_tests(json.dumps(self.packet))[0], 0)
+        self.packet["required"]["total"] = "r3"
+        self.packet["required"]["receipt"] = "r1"
+        code, report = checker.check_tests(json.dumps(self.packet))
+        self.assertEqual(code, 1)
+        self.assertEqual(report["diagnostics"], [{"index": 0, "code": "stale"},
+                                                 {"index": 2, "code": "missing"}])
+
+    def test_unusable_results_do_not_leak_data(self):
+        for changes, reason in [({"tests_run": 0, "tests_passed": 0}, "no_tests"),
+                                ({"tests_passed": 1}, "not_green"),
+                                ({"tests_passed": 3}, "not_green"),
+                                ({"failures": ["private"]}, "not_green"),
+                                ({"confidence": True}, "invalid_return")]:
+            with self.subTest(changes=changes):
+                self.packet["observed"]["total"]["result"] = {**self.result, **changes}
+                code, report = checker.check_tests(json.dumps(self.packet))
+                self.assertEqual(code, 1)
+                self.assertEqual(report["diagnostics"], [{"index": 0, "code": reason}])
+                self.assertNotIn("private", str(report))
+
+    def test_ambiguous_or_empty_plan_cannot_pass(self):
+        for text in ['{"required":{},"observed":{}}', 'null',
+                     '{"required":{"a":"1","a":"2"},"observed":{}}',
+                     '{"required":{"a":"1"},"observed":{"b":{}}}']:
+            self.assertEqual(checker.check_tests(text)[0], 2)
+
+
 class CurrentSchemas(unittest.TestCase):
     def test_all_schemas_positive_and_recursive_negative(self):
         files = sorted((checker.ROOT / "agents").glob("*.schema.json"))

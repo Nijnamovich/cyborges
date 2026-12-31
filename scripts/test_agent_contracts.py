@@ -200,7 +200,7 @@ class PerSeatPosture(unittest.TestCase):
         edit = permission_block("documenter")["edit"]
         self.assertEqual(edit["*"], "deny")
         self.assertEqual(edit["docs/**"], "allow")
-        for glob in ("*.ts", "*.go", "*.css"):
+        for glob in ("*.ts", "*.go", "*.css", "*.blood"):
             with self.subTest(glob=glob):
                 self.assertEqual(edit[glob], "allow")
         for key in ("agents/*", "protocols/*", "code-lang/*", "scripts/*",
@@ -225,7 +225,18 @@ class PerSeatPosture(unittest.TestCase):
         for path in ("readme.md", "README.md", "CHANGELOG.md", "CONTRIBUTING.md"):
             with self.subTest(path=path):
                 self.assertEqual(effective(path), "allow")
-        self.assertGreater(list(edit).index("agents/*"), list(edit).index("*.ts"))
+        # Allowed source extensions must resolve to allow and sit above the tree
+        # denies so last-match-wins never turns an agent-system path into an allow.
+        for ext, sample in (("*.ts", "src/a.ts"), ("*.go", "src/a.go"),
+                            ("*.css", "src/a.css"), ("*.blood", "src/a.blood")):
+            with self.subTest(ext=ext):
+                self.assertLess(list(edit).index("*"), list(edit).index(ext))
+                self.assertLess(list(edit).index(ext), list(edit).index("agents/*"))
+                self.assertEqual(effective(sample), "allow")
+        for path in ("agents/foo.blood", "protocols/foo.blood",
+                     "code-lang/foo.blood", "scripts/foo.blood"):
+            with self.subTest(path=path):
+                self.assertEqual(effective(path), "deny")
 
     def test_documenter_edit_allows_never_reach_protected_paths(self):
         edit = permission_block("documenter")["edit"]

@@ -68,10 +68,10 @@ The interpreter's closed enums are a **pre-selection** signal, not a decision. T
 
 | `type` | Typical first seat | Advisory note |
 |---|---|---|
-| `bug` | `explorer` then `coder` (language=angular\|go\|css) | Locate the defect before editing; `tester` reproduces it when a suite exists. |
-| `task` | `coder` (language=angular\|go\|css) | Direct implementation; escalate to `architect` only if boundaries move. |
+| `bug` | `explorer` then `coder` (language=angular\|go\|css\|blood) | Locate the defect before editing; `tester` reproduces it when a suite exists. |
+| `task` | `coder` (language=angular\|go\|css\|blood) | Direct implementation; escalate to `architect` only if boundaries move. |
 | `feature-design` | `architect` | Design before code; `coder` follows the approved boundaries. |
-| `update` | `documenter` (docs/prose) or `coder` (language=css\|angular) | Docs and prose → `documenter`; configuration, standards (`code-lang/`), and styling → `coder`. |
+| `update` | `documenter` (docs/prose) or `coder` (language=css\|angular\|blood) | Docs and prose → `documenter`; configuration, standards (`code-lang/`), and styling → `coder`. |
 
 `confidence` qualifies the pre-selection, never overrides it:
 
@@ -194,7 +194,7 @@ The Delivery's system prompt is small on purpose. Sections in the system prompt 
 After Step 0, Delivery picks the delegation target:
 
 - **Trivial** (post-Step 0) -> handle directly (doc edit, simple lookup).
-- **Non-trivial** (1-2 files OR multi-step) -> delegate to `orchestrator` with the routing packet as the handoff. The orchestrator runs Phase 2 (Reduce), produces the scope, and decomposes (releasing `coder` (language=angular|go|css), `tester`, `reviewer`, etc. in parallel). Do not route 1-2 file work to a coder directly — the reduce step is the orchestrator's job.
+- **Non-trivial** (1-2 files OR multi-step) -> delegate to `orchestrator` with the routing packet as the handoff. The orchestrator runs Phase 2 (Reduce), produces the scope, and decomposes (releasing `coder` (language=angular|go|css|blood), `tester`, `reviewer`, etc. in parallel). Do not route 1-2 file work to a coder directly — the reduce step is the orchestrator's job.
 
 ## Notes
 

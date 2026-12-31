@@ -23,7 +23,7 @@ decisions, a design document, and an ADR — never code.
 |---|---|
 | A page, screen, form, or other UI surface | [`ui-design.md`](./ui-design.md) |
 | Security certification or threat modelling | [`security-review.md`](./security-review.md), [`owasp-analysis.md`](./owasp-analysis.md) |
-| Writing or editing the implementation | `coder` (`language=angular\|go\|css`) |
+| Writing or editing the implementation | `coder` (`language=angular\|go\|css\|blood`) |
 | Critique of an existing design, second opinion, or tie-break | `analista` |
 | Unknowns that need evidence before any design is possible | [`broad-investigation-template.md`](./broad-investigation-template.md) first |
 

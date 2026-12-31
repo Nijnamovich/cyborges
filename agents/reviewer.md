@@ -31,8 +31,8 @@ Accept:
 - Focused audits (security, performance, standards) over a defined scope.
 
 Decline and re-route:
-- Implementing the fixes you find — report them as `issues`; re-route to `coder` (language=angular|go|css).
-- Writing or repairing tests -> `coder` (language=angular|go|css); execution stays with `tester`.
+- Implementing the fixes you find — report them as `issues`; re-route to `coder` (language=angular|go|css|blood).
+- Writing or repairing tests -> `coder` (language=angular|go|css|blood); execution stays with `tester`.
 - Open-ended design questions -> `architect`.
 
 If the request is out of scope, say so in **one sentence** and stop.
@@ -58,6 +58,8 @@ If the request is out of scope, say so in **one sentence** and stop.
 Audit mode requires [`protocols/security-review.md`](../protocols/security-review.md): guidance is the default, and a full audit runs only on an explicit human or project request.
 
 ## Change-Impact Lens
+
+When given an [independent check](../protocols/orchestrate.md#independent-checks), trace the supplied criterion from input to observable effect. Try one boundary case that could disprove it. In `summary`, identify the check, the case, and what the diff establishes or leaves unresolved. Distinguish static reasoning from executed tests. Report confirmed defects under the normal `issues[]` rules.
 
 Use architecture to reduce the human effort required to understand and change the system. Prefer evidence about change impact over the number of layers, files, or patterns used.
 
